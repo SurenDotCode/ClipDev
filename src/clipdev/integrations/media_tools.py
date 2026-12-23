@@ -7,6 +7,8 @@ import logging
 import os
 import shutil
 import subprocess
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -171,6 +173,67 @@ def run_subprocess(
     except CancelledError:
         raise
     except subprocess.TimeoutExpired:
+        raise
+
+
+def run_subprocess_streaming(
+    args: list[str],
+    on_line: Any | None = None,
+    timeout_sec: float | None = None,
+    cancel_event: Any | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run a subprocess while streaming merged stdout/stderr lines to `on_line`."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise CancelledError("Operation cancelled before subprocess started.")
+
+    logger.debug("Running streaming subprocess: %s", args)
+    popen_kwargs: dict[str, Any] = {
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.STDOUT,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "bufsize": 1,
+    }
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        popen_kwargs["start_new_session"] = True
+
+    proc = subprocess.Popen(args, **popen_kwargs)
+    lines: list[str] = []
+
+    def _reader() -> None:
+        assert proc.stdout is not None
+        for raw in proc.stdout:
+            line = raw.strip()
+            if line:
+                lines.append(line)
+                if len(lines) > 400:
+                    del lines[:100]
+                if on_line is not None:
+                    try:
+                        on_line(line)
+                    except Exception:
+                        pass
+
+    reader_thread = threading.Thread(target=_reader, daemon=True)
+    reader_thread.start()
+    start_t = time.monotonic()
+    try:
+        while proc.poll() is None:
+            if cancel_event is not None and cancel_event.is_set():
+                _terminate_process_tree(proc)
+                reader_thread.join(timeout=2)
+                raise CancelledError("Operation cancelled by user.")
+            if timeout_sec is not None and (time.monotonic() - start_t) >= timeout_sec:
+                _terminate_process_tree(proc)
+                reader_thread.join(timeout=2)
+                raise subprocess.TimeoutExpired(args, timeout_sec)
+            time.sleep(0.2)
+        reader_thread.join(timeout=3)
+        return subprocess.CompletedProcess(args, proc.returncode, "", "\n".join(lines))
+    except (CancelledError, subprocess.TimeoutExpired):
         raise
 
 

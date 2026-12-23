@@ -5,17 +5,20 @@ from __future__ import annotations
 import json
 import logging
 import math
+import subprocess
 import sys
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
-from clipdev.exceptions import DownloadError, SourceError
+from clipdev.exceptions import CancelledError, DownloadError, SourceError
 from clipdev.integrations.media_tools import (
     ffprobe_json,
     find_executable,
     probe_local_source,
     resolve_ffmpeg,
     run_subprocess,
+    run_subprocess_streaming,
 )
 from clipdev.models import BATCH_DURATION_SEC, BATCH_OVERLAP_SEC, BatchWindow, SourceInfo
 from clipdev.storage.paths import make_source_id
@@ -90,7 +93,21 @@ def inspect_source(locator: str) -> SourceInfo:
 
 
 def inspect_url_source(url: str) -> SourceInfo:
-    cmd = [*_yt_dlp_base_cmd(), *_yt_dlp_js_runtime_args(), "--dump-json", "--no-download", "--no-playlist", url]
+    cmd = [*_yt_dlp_base_cmd(), *_yt_dlp_js_runtime_args()]
+    try:
+        cmd.extend(["--ffmpeg-location", resolve_ffmpeg()])
+    except Exception:
+        pass
+    cmd.extend(
+        [
+            "-f",
+            "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
+            "--dump-json",
+            "--no-download",
+            "--no-playlist",
+            url,
+        ]
+    )
     try:
         proc = run_subprocess(cmd, timeout_sec=60)
     except Exception as exc:
@@ -154,6 +171,8 @@ def download_batch_segment(
     window: BatchWindow,
     batch_cache_dir: Path,
     cancel_event: Any | None = None,
+    progress_cb: Callable[[str], None] | None = None,
+    timeout_sec: float = 3600.0,
 ) -> Path:
     """Download or extract ONLY the selected batch time window.
 
@@ -213,13 +232,12 @@ def download_batch_segment(
         return target_path
 
     # URL source: download ONLY the selected window via yt-dlp --download-sections
+    # Uses stream copy (no --force-keyframes-at-cuts) so 1-hour batches don't re-encode on CPU.
+    # Keeps partial `.part` fragments across timeouts so `--continue` can resume.
     start_ts = _format_hms(window.download_start_sec)
     end_ts = _format_hms(window.download_end_sec)
     tmp_stem = f".segment_b{window.batch_index}.downloading"
     tmp_template = str(batch_cache_dir / f"{tmp_stem}.%(ext)s")
-    for stale in batch_cache_dir.glob(f"{tmp_stem}*"):
-        if stale.is_file():
-            stale.unlink(missing_ok=True)
 
     cmd = [
         *_yt_dlp_base_cmd(),
@@ -227,9 +245,10 @@ def download_batch_segment(
         "--ffmpeg-location",
         resolve_ffmpeg(),
         "--no-playlist",
+        "--continue",
+        "--newline",
         "--download-sections",
         f"*{start_ts}-{end_ts}",
-        "--force-keyframes-at-cuts",
         "--merge-output-format",
         "mp4",
         "-f",
@@ -238,8 +257,29 @@ def download_batch_segment(
         tmp_template,
         source.source_locator,
     ]
+    last_emit = [0.0]
+
+    def _on_line(line: str) -> None:
+        if progress_cb is None:
+            return
+        if line.startswith("[download]") or "time=" in line or line.startswith("[Merger]"):
+            now = time.monotonic()
+            if now - last_emit[0] >= 1.0 or "100%" in line or line.startswith("[Merger]"):
+                last_emit[0] = now
+                progress_cb(line[:140])
+
     try:
-        proc = run_subprocess(cmd, timeout_sec=1800, cancel_event=cancel_event)
+        proc = run_subprocess_streaming(cmd, on_line=_on_line, timeout_sec=timeout_sec, cancel_event=cancel_event)
+    except CancelledError:
+        for leftover in batch_cache_dir.glob(f"{tmp_stem}*"):
+            if leftover.is_file():
+                leftover.unlink(missing_ok=True)
+        raise
+    except subprocess.TimeoutExpired as exc:
+        raise DownloadError(
+            f"Section download timed out after {int(timeout_sec)}s for {window.label} "
+            f"({start_ts}–{end_ts}). Partial files were kept so retry can resume."
+        ) from exc
     except Exception:
         for leftover in batch_cache_dir.glob(f"{tmp_stem}*"):
             if leftover.is_file():

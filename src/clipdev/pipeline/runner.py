@@ -210,7 +210,13 @@ class BatchRunner:
                 media_path = Path(dl_cp.artifact_path)
                 emit(Stage.DOWNLOAD, f"Reusing cached {window.label} segment.", 1, 1)
             else:
-                media_path = download_batch_segment(source, window, batch_cache, cancel_event=cancel_event)
+                media_path = download_batch_segment(
+                    source,
+                    window,
+                    batch_cache,
+                    cancel_event=cancel_event,
+                    progress_cb=lambda msg: emit(Stage.DOWNLOAD, msg),
+                )
                 manifest.set_checkpoint(Stage.DOWNLOAD.value, True, hashes[Stage.DOWNLOAD], str(media_path))
                 self.store.save_batch(manifest)
                 emit(Stage.DOWNLOAD, f"{window.label} segment ready.", 1, 1)
