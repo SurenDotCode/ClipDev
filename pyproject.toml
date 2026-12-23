@@ -1,0 +1,41 @@
+[project]
+name = "clipdev"
+version = "0.1.0"
+description = "Local-first AI video clipping terminal application (TUI)"
+readme = "README.md"
+requires-python = ">=3.11,<3.15"
+dependencies = [
+    "textual>=0.85.0",
+    "rich>=13.9.0",
+    "yt-dlp>=2024.10.0",
+    "faster-whisper>=1.1.0",
+    "scenedetect>=0.6.4",
+    "pysubs2>=1.7.0",
+    "psutil>=6.0.0",
+    "pyyaml>=6.0.2",
+    "httpx>=0.27.0",
+    "imageio-ffmpeg>=0.5.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+]
+
+[project.scripts]
+clipdev = "clipdev.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/clipdev"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --strict-markers"
+markers = [
+    "network: optional test requiring live internet access",
+    "ollama: optional test requiring a running local Ollama server",
+]
