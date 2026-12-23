@@ -1,0 +1,14 @@
+name: facecam_stream
+label: Facecam Stream
+description: Small webcam face in a corner stacked above gameplay or screen content.
+layout_mode: facecam_stack
+facecam_ratio: 0.40
+min_duration_sec: 15.0
+max_duration_sec: 60.0
+padding_sec: 0.30
+audio_fade_sec: 0.10
+speech_ratio_min: 0.25
+max_candidates: 15
+min_candidate_gap_sec: 120.0
+caption_max_words: 3
+caption_margin_pct: 0.28
