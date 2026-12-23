@@ -193,10 +193,6 @@ class HomeScreen(Screen):
         yield Header()
         with VerticalScroll(classes="page"):
             yield Static("CLIPDEV", classes="hero-title")
-            yield Static(
-                "Local-first AI video clipper — turn long videos and streams into verified 9:16 vertical clips.",
-                classes="subtitle",
-            )
             with Vertical(classes="card"):
                 yield Label("System Readiness", id="readiness-label")
                 yield Static("Checking hardware and tools...", id="readiness-info")

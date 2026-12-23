@@ -11,7 +11,7 @@ from clipdev.tui.screens import FirstRunScreen, HomeScreen
 
 class ClipDevApp(App):
     TITLE = "ClipDev"
-    SUB_TITLE = "Local-First AI Video Clipper"
+    SUB_TITLE = ""
     CSS_PATH = "styles.tcss"
     BINDINGS = [
         ("q", "quit", "Quit"),
