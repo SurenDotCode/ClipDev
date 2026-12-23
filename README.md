@@ -23,7 +23,7 @@
 
 ClipDev turns long-form streams and local video files into verified 9:16 (`1080×1920`) vertical clips with scene aware dynamic face tracking, word highlighted captions, and optional mood-matched background music  all locally on consumer hardware, with optimized framework and resumable batches.
 
-Most of the local ai clippers require computation power since you have to render hours of streams and then run them through complex pipelines.
+Most of the local ai clippers require high computation power since you have to render hours of streams and then run them through complex pipelines.
 "ClipDev" solves this issue and makes local clipping possible in "potato pc" as well, because it optimizes the hour long videos by dividing them into batches for example if a stream is 8 hrs long it divides into 8 batches of 1hr and only renders the selected batches though pipelines.
 
 <table>
