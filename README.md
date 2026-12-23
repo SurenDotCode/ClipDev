@@ -2,11 +2,11 @@
 
 # ClipDev
 
-**Local-first AI video clipping terminal application (TUI) that turns long-form streams and local video files into verified 9:16 (1080×1920) vertical clips.**
+**Local AI video clipping terminal application (TUI) that turns long-form streams and local video files into verified 9:16 (1080×1920) vertical clips.**
 
 [![Platform](https://img.shields.io/badge/tested%20on-Windows%2011-0078d4?style=for-the-badge&logo=windows&logoColor=white)](https://microsoft.com/windows)
 [![Python](https://img.shields.io/badge/python-3.11%20–%203.14-3776ab?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
-[![Local First](https://img.shields.io/badge/local--first-Ollama%20%2B%20Whisper-2ea44f?style=for-the-badge)](#system-requirements)
+[![Local](https://img.shields.io/badge/local-Ollama%20%2B%20Whisper-2ea44f?style=for-the-badge)](#system-requirements)
 [![Output](https://img.shields.io/badge/output-1080×1920%20MP4-ff6b35?style=for-the-badge)](#first-run--workflow)
 
 [One-Line Quickstart](#one-line-quickstart) •
