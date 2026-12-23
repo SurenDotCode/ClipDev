@@ -9,7 +9,7 @@
 [![Local First](https://img.shields.io/badge/local--first-Ollama%20%2B%20Whisper-2ea44f?style=for-the-badge)](#system-requirements)
 [![Output](https://img.shields.io/badge/output-1080×1920%20MP4-ff6b35?style=for-the-badge)](#first-run--workflow)
 
-[One-Line Quickstart](#one-line-quickstart-planned) •
+[One-Line Quickstart](#one-line-quickstart) •
 [Quickstart](#quickstart) •
 [Requirements](#system-requirements) •
 [Storage](#storage-locations) •
@@ -32,10 +32,9 @@ ClipDev turns long-form streams and local video files into verified 9:16 (`1080�
 </tr>
 </table>
 
-## One-Line Quickstart (Planned)
+## One-Line Quickstart
 
-> [!NOTE]
-> The remote installer scripts (`install.ps1` and `install.sh`) are not yet added to the repository. Once added, ClipDev can be installed and launched with a single command.
+Install (or update) and launch ClipDev with a single command:
 
 ### Windows (PowerShell)
 
