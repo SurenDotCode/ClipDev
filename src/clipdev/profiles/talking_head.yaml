@@ -1,0 +1,14 @@
+name: talking_head
+label: Talking Head
+description: Single centered speaker addressing the camera directly.
+layout_mode: face_crop
+facecam_ratio: 0.0
+min_duration_sec: 15.0
+max_duration_sec: 60.0
+padding_sec: 0.30
+audio_fade_sec: 0.10
+speech_ratio_min: 0.60
+max_candidates: 14
+min_candidate_gap_sec: 120.0
+caption_max_words: 3
+caption_margin_pct: 0.27
