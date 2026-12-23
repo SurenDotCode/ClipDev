@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ClipDev runtime / temporary artifacts
+.clipdev/
+.m1_scratch/
+*.mp4
+*.mkv
+*.webm
+*.mov
+*.wav
+*.mp3
+*.ass
+*.srt
+tmp/
+temp/
+logs/
+*.log
+
+# Environment / secrets
+.env
+.env.*
+*.pem
+*.key
+
+# IDE
+.vscode/
+.idea/
