@@ -2,6 +2,27 @@
 
 Local-first AI video clipping terminal application (TUI) that turns long-form streams and local video files into verified 9:16 (1080×1920) vertical clips with scene-aware dynamic face tracking, word-highlighted captions, and optional mood-matched background music.
 
+## One-Line Quickstart (Planned)
+
+> **Note:** The remote installer scripts (`install.ps1` and `install.sh`) are not yet added to the repository. Once added, ClipDev can be installed and launched with a single command:
+
+### Windows (PowerShell)
+```powershell
+irm https://raw.githubusercontent.com/SurenDotCode/ClipDev/main/install.ps1 | iex
+```
+
+### macOS & Linux
+```bash
+curl -fsSL https://raw.githubusercontent.com/SurenDotCode/ClipDev/main/install.sh | bash
+```
+
+What the installer does:
+1. Checks for `git` and `uv` (offers the official user-level `uv` install if missing).
+2. Clones (or updates via `git pull`) `SurenDotCode/ClipDev` into a user directory (e.g. `%LOCALAPPDATA%\ClipDevApp` on Windows, `~/.local/share/ClipDevApp` on macOS/Linux) — without touching user data or clips under `<CLIPDEV_HOME>`.
+3. Runs `start.bat` (Windows) or `./start.sh` (macOS/Linux) to prepare `.venv`, check dependencies, and launch the TUI.
+
+*Security tip: always review remote scripts before running them, or pin to a release tag once published.*
+
 ## Quickstart
 
 ### Windows (natively verified)
@@ -30,27 +51,6 @@ uv run clipdev doctor
 uv run clipdev doctor --json
 uv run clipdev --help
 ```
-
-## One-Line Quickstart (Planned)
-
-> **Note:** The remote installer scripts (`install.ps1` and `install.sh`) are not yet added to the repository. Once added, ClipDev can be installed and launched with a single command:
-
-### Windows (PowerShell)
-```powershell
-irm https://raw.githubusercontent.com/SurenDotCode/ClipDev/main/install.ps1 | iex
-```
-
-### macOS & Linux
-```bash
-curl -fsSL https://raw.githubusercontent.com/SurenDotCode/ClipDev/main/install.sh | bash
-```
-
-What the installer does:
-1. Checks for `git` and `uv` (offers the official user-level `uv` install if missing).
-2. Clones (or updates via `git pull`) `SurenDotCode/ClipDev` into a user directory (e.g. `%LOCALAPPDATA%\ClipDevApp` on Windows, `~/.local/share/ClipDevApp` on macOS/Linux) — without touching user data or clips under `<CLIPDEV_HOME>`.
-3. Runs `start.bat` (Windows) or `./start.sh` (macOS/Linux) to prepare `.venv`, check dependencies, and launch the TUI.
-
-*Security tip: always review remote scripts before running them, or pin to a release tag once published.*
 
 ## System Requirements
 
