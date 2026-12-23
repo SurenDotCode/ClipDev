@@ -21,7 +21,7 @@
 
 ---
 
-ClipDev turns long-form streams and local video files into verified 9:16 (`1080×1920`) vertical clips with scene-aware dynamic face tracking, word-highlighted captions, and optional mood-matched background music  all locally on consumer hardware, with persistent manifests, checkpoints, and resumable batches.
+ClipDev turns long-form streams and local video files into verified 9:16 (`1080×1920`) vertical clips with scene aware dynamic face tracking, word highlighted captions, and optional mood-matched background music  all locally on consumer hardware, with persistent manifests, checkpoints, and resumable batches.
 Most of the local ai clippers require computation power since you have to render hours of streams and then run them through complex pipelines.
 "ClipDev" solves this issue and makes local clipping possible in "potato pc" as well, because it optimizes the hour long videos by dividing them into batches for example it a stream is 8 hrs long it divides into 8 batches of 1hr and only renders the selected batches though pipelines.
 
@@ -51,7 +51,7 @@ curl -fsSL https://raw.githubusercontent.com/SurenDotCode/ClipDev/main/install.s
 ```
 
 What the installer does:
-1. Checks for `git` and `uv` (offers the official user-level `uv` install if missing).
+1. Checks for `git` and `uv` (offers the official user level `uv` install if missing).
 2. Clones (or updates via `git pull`) `SurenDotCode/ClipDev` into a user directory (e.g. `%LOCALAPPDATA%\ClipDevApp` on Windows, `~/.local/share/ClipDevApp` on macOS/Linux) — without touching user data or clips under `<CLIPDEV_HOME>`.
 3. Runs `start.bat` (Windows) or `./start.sh` (macOS/Linux) to prepare `.venv`, check dependencies, and launch the TUI.
 
