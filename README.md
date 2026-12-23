@@ -1,17 +1,50 @@
+<div align="center">
+
 # ClipDev
 
-Local-first AI video clipping terminal application (TUI) that turns long-form streams and local video files into verified 9:16 (1080×1920) vertical clips with scene-aware dynamic face tracking, word-highlighted captions, and optional mood-matched background music.
+**Local-first AI video clipping terminal application (TUI) that turns long-form streams and local video files into verified 9:16 (1080×1920) vertical clips.**
+
+[![Platform](https://img.shields.io/badge/tested%20on-Windows%2011-0078d4?style=for-the-badge&logo=windows&logoColor=white)](https://microsoft.com/windows)
+[![Python](https://img.shields.io/badge/python-3.11%20–%203.14-3776ab?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
+[![Local First](https://img.shields.io/badge/local--first-Ollama%20%2B%20Whisper-2ea44f?style=for-the-badge)](#system-requirements)
+[![Output](https://img.shields.io/badge/output-1080×1920%20MP4-ff6b35?style=for-the-badge)](#first-run--workflow)
+
+[One-Line Quickstart](#one-line-quickstart-planned) •
+[Quickstart](#quickstart) •
+[Requirements](#system-requirements) •
+[Storage](#storage-locations) •
+[Workflow](#first-run--workflow) •
+[Troubleshooting](#troubleshooting--recovery) •
+[Tests](#running-tests)
+
+</div>
+
+---
+
+ClipDev turns long-form streams and local video files into verified 9:16 (`1080×1920`) vertical clips with scene-aware dynamic face tracking, word-highlighted captions, and optional mood-matched background music — all locally on consumer hardware, with persistent manifests, checkpoints, and resumable batches.
+
+<table>
+<tr>
+<td align="center" width="25%"><b>1-hour batches</b><br><sub>2-min overlap, no duplicate clips</sub></td>
+<td align="center" width="25%"><b>100% Local</b><br><sub>faster-whisper + Ollama + FFmpeg</sub></td>
+<td align="center" width="25%"><b>1080×1920</b><br><sub>dynamic face crop &amp; facecam stack</sub></td>
+<td align="center" width="25%"><b>Resumable</b><br><sub>atomic manifests &amp; checkpoints</sub></td>
+</tr>
+</table>
 
 ## One-Line Quickstart (Planned)
 
-> **Note:** The remote installer scripts (`install.ps1` and `install.sh`) are not yet added to the repository. Once added, ClipDev can be installed and launched with a single command:
+> [!NOTE]
+> The remote installer scripts (`install.ps1` and `install.sh`) are not yet added to the repository. Once added, ClipDev can be installed and launched with a single command.
 
 ### Windows (PowerShell)
+
 ```powershell
 irm https://raw.githubusercontent.com/SurenDotCode/ClipDev/main/install.ps1 | iex
 ```
 
 ### macOS & Linux
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/SurenDotCode/ClipDev/main/install.sh | bash
 ```
@@ -21,23 +54,29 @@ What the installer does:
 2. Clones (or updates via `git pull`) `SurenDotCode/ClipDev` into a user directory (e.g. `%LOCALAPPDATA%\ClipDevApp` on Windows, `~/.local/share/ClipDevApp` on macOS/Linux) — without touching user data or clips under `<CLIPDEV_HOME>`.
 3. Runs `start.bat` (Windows) or `./start.sh` (macOS/Linux) to prepare `.venv`, check dependencies, and launch the TUI.
 
-*Security tip: always review remote scripts before running them, or pin to a release tag once published.*
+> [!TIP]
+> Always review remote scripts before running them, or pin to a release tag once published.
+
+---
 
 ## Quickstart
 
 ### Windows (natively verified)
+
 ```bat
 start.bat
 ```
 
-Useful commands:
-```bat
-start.bat setup     # Prepare environment & run diagnostics
-start.bat doctor    # Inspect hardware, tools, storage & local models
-start.bat repair    # Repair Python environment (preserves all user data)
-```
+| Command | Purpose |
+| :--- | :--- |
+| `start.bat setup` | Prepare environment & run diagnostics |
+| `start.bat doctor` | Inspect hardware, tools, storage & local models |
+| `start.bat repair` | Repair Python environment (preserves all user data) |
 
-### macOS & Linux (launcher implemented; path/setup unit-tested, not natively verified here)
+### macOS & Linux
+
+*Launcher implemented; path/setup unit-tested, not natively verified here.*
+
 ```bash
 chmod +x start.sh
 ./start.sh
@@ -45,6 +84,7 @@ chmod +x start.sh
 ```
 
 ### Direct CLI (installed environment)
+
 ```bash
 uv run clipdev
 uv run clipdev doctor
@@ -52,24 +92,34 @@ uv run clipdev doctor --json
 uv run clipdev --help
 ```
 
+---
+
 ## System Requirements
 
-- **Python**: `>=3.11, <3.15` (managed automatically by `uv`; current Windows reference uses Python `3.14.7`)
-- **uv**: package & virtual environment manager ([docs.astral.sh/uv](https://docs.astral.sh/uv/))
-- **FFmpeg & FFprobe**: `winget install Gyan.FFmpeg` (Windows), `brew install ffmpeg` (macOS), `apt install ffmpeg` (Linux)
-- **Ollama** (optional, required for local KEEP/SKIP evaluation): [ollama.com](https://ollama.com) → `ollama serve` and `ollama pull llama3.2:3b`
-- **Node.js or Deno** (optional, recommended for YouTube format extraction): passed automatically to `yt-dlp --js-runtimes`
-- **Hardware**: CPU-only works (defaults to Whisper `base` INT8 on CPU; tested on 8-thread 16 GB RAM Windows laptop). No GPU required.
+| Component | Details |
+| :--- | :--- |
+| **Python** | `>=3.11, <3.15` (managed automatically by `uv`; current Windows reference uses Python `3.14.7`) |
+| **uv** | Package & virtual environment manager ([docs.astral.sh/uv](https://docs.astral.sh/uv/)) |
+| **FFmpeg & FFprobe** | `winget install Gyan.FFmpeg` (Windows), `brew install ffmpeg` (macOS), `apt install ffmpeg` (Linux) |
+| **Ollama** *(optional)* | Required for local KEEP/SKIP evaluation — [ollama.com](https://ollama.com) → `ollama serve` and `ollama pull llama3.2:3b` |
+| **Node.js / Deno** *(optional)* | Recommended for YouTube format extraction; passed automatically to `yt-dlp --js-runtimes` |
+| **Hardware** | CPU-only works (defaults to Whisper `base` INT8 on CPU; tested on 8-thread 16 GB RAM Windows laptop). No GPU required. |
+
+---
 
 ## Storage Locations
 
 Override anytime with the **`CLIPDEV_HOME`** environment variable. All caches (`HF_HOME`), temp files (`TEMP`/`TMP`), logs, vision models, and generated clips stay inside this directory — never inside the source repo.
 
-- **Windows**: `D:\ClipDevData` when `D:\` exists, otherwise `%LOCALAPPDATA%\ClipDev`
-- **macOS**: `~/Library/Application Support/ClipDev`
-- **Linux**: `$XDG_DATA_HOME/clipdev` (default `~/.local/share/clipdev`)
+| Platform | Default Path |
+| :--- | :--- |
+| **Windows** | `D:\ClipDevData` when `D:\` exists, otherwise `%LOCALAPPDATA%\ClipDev` |
+| **macOS** | `~/Library/Application Support/ClipDev` |
+| **Linux** | `$XDG_DATA_HOME/clipdev` (default `~/.local/share/clipdev`) |
 
 Subdirectories: `cache/`, `output/<video_id>/batch_<N>/clips/`, `logs/clipdev.log`, `models/hf/` (Whisper), `models/vision/` (YuNet), `tmp/`, `config/settings.yaml`, and `music/{hype,funny,tense,chill}/`.
+
+---
 
 ## First-Run & Workflow
 
@@ -81,16 +131,24 @@ Subdirectories: `cache/`, `output/<video_id>/batch_<N>/clips/`, `logs/clipdev.lo
 6. Active jobs survive navigating away from `ProcessingScreen`; click the running batch again to reconnect. Cancel cleanly transitions `RUNNING → CANCELLING → PAUSED` and preserves checkpoints.
 7. Open **KEEP**, **SKIPPED**, and **ALL CLIPS** tabs (verified clips only; failed/missing outputs are separated).
 
+---
+
 ## Optional Background Music
 
 Drop royalty-free instrumental `.mp3` or `.wav` tracks into `<CLIPDEV_HOME>/music/{hype,funny,tense,chill}/`. Missing tracks emit a non-blocking notice and render cleanly without music.
 
+---
+
 ## Troubleshooting & Recovery
 
-- **Corrupt `settings.yaml`**: Automatically backed up to `settings.corrupt.<timestamp>.bak` before loading safe defaults.
-- **Broken environment**: Run `start.bat repair` (never deletes user clips, manifests, checkpoints, or original videos).
-- **Ollama offline / model missing**: Start `ollama serve`, then run `ollama pull llama3.2:3b`. Completed download/transcription checkpoints are preserved.
-- **Uninstall without losing clips**: Remove the `.venv/` folder (or repository directory). Your projects, manifests, and rendered clips remain safely under `<CLIPDEV_HOME>` (`D:\ClipDevData`).
+| Issue | Resolution |
+| :--- | :--- |
+| **Corrupt `settings.yaml`** | Automatically backed up to `settings.corrupt.<timestamp>.bak` before loading safe defaults. |
+| **Broken environment** | Run `start.bat repair` (never deletes user clips, manifests, checkpoints, or original videos). |
+| **Ollama offline / model missing** | Start `ollama serve`, then run `ollama pull llama3.2:3b`. Completed download/transcription checkpoints are preserved. |
+| **Uninstall without losing clips** | Remove the `.venv/` folder (or repository directory). Your projects, manifests, and rendered clips remain safely under `<CLIPDEV_HOME>` (`D:\ClipDevData`). |
+
+---
 
 ## Running Tests
 
