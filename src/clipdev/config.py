@@ -60,23 +60,32 @@ class ClipDevConfig:
     whisper_device: str = "cpu"
     whisper_chunk_sec: float = 600.0
     whisper_overlap_sec: float = 10.0
+    whisper_cpu_threads: int = 4
 
     llm_provider: str = "ollama"  # "ollama" or opt-in "openai_compat"
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "llama3.2:3b"
     ollama_timeout_sec: float = 120.0
+    ollama_keep_alive: str = "15m"
     openai_compat_base_url: str = ""
     openai_compat_model: str = ""
     openai_compat_api_key_env: str = "CLIPDEV_REMOTE_API_KEY"
     remote_privacy_accepted: bool = False
 
-    max_keep_per_batch: int = 8
+    max_keep_per_batch: int = 100
+    keep_all_valuable: bool = True
+    enable_llm_evaluation: bool = False
     default_max_candidates: int = 14
     min_candidate_gap_sec: float = 120.0
 
     keep_temp_batch: bool = False
+    render_skipped: bool = True
+    transcript_first_llm: bool = True
+    audio_first_youtube: bool = False
+    yt_dlp_concurrent_fragments: int = 4
+    video_encoder: str = "auto"  # "auto" (prefers h264_amf if available) | "h264_amf" | "libx264"
     video_crf: int = 23
-    video_preset: str = "veryfast"
+    video_preset: str = "superfast"
     audio_bitrate: str = "192k"
 
     caption_style: CaptionStyleConfig = None  # type: ignore[assignment]
