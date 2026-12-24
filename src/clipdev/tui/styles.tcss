@@ -56,9 +56,27 @@ Screen {
 }
 
 .clip-row {
+    height: auto;
     border: round $panel-lighten-2;
     padding: 1;
     margin-bottom: 1;
+}
+
+.clip-row Horizontal {
+    height: auto;
+    margin-top: 1;
+}
+
+.clip-row Button {
+    margin-right: 1;
+}
+
+TabbedContent {
+    height: auto;
+}
+
+TabPane {
+    height: auto;
 }
 
 #stage-log {
