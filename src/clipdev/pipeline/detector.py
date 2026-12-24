@@ -59,6 +59,18 @@ def _is_corner_box(x: int, y: int, w: int, h: int, frame_w: int, frame_h: int) -
     return area_ratio < 0.08 and (in_corner_x and in_corner_y)
 
 
+def _is_webcam_box(x: int, y: int, w: int, h: int, frame_w: int, frame_h: int) -> bool:
+    """Match a webcam overlay in ANY corner OR middle-left / middle-right side edge."""
+    cx = (x + w / 2.0) / max(1, frame_w)
+    cy = (y + h / 2.0) / max(1, frame_h)
+    area_ratio = (w * h) / max(1.0, float(frame_w * frame_h))
+    if area_ratio >= 0.08:
+        return False
+    in_side_band = cx < 0.30 or cx > 0.70
+    in_vertical_band = cy < 0.35 or cy > 0.65
+    return in_side_band or (in_vertical_band and (cx < 0.40 or cx > 0.60))
+
+
 def _corner_label(box: tuple[int, int, int, int], frame_w: int, frame_h: int) -> str:
     x, y, w, h = box
     cx = (x + w / 2.0) / max(1, frame_w)
@@ -232,6 +244,52 @@ def _median_box(boxes: list[tuple[int, int, int, int]]) -> tuple[int, int, int, 
     hs = sorted(b[3] for b in boxes)
     mid = len(boxes) // 2
     return (xs[mid], ys[mid], ws[mid], hs[mid])
+
+
+def find_webcam_box(
+    media_path: Path,
+    sample_count: int = 8,
+    paths: ClipDevPaths | None = None,
+) -> tuple[tuple[int, int, int, int] | None, str]:
+    """Fast corner webcam locator for user-selected `facecam_stream` batches (skips classification & scene detection)."""
+    try:
+        import cv2  # type: ignore[import-not-found]
+    except Exception as exc:
+        logger.debug("OpenCV unavailable for webcam detection: %s", exc)
+        return None, "none"
+
+    cap = cv2.VideoCapture(str(media_path))
+    if not cap.isOpened():
+        return None, "none"
+
+    try:
+        frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        frame_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+        frame_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        if frame_count <= 0 or frame_w <= 0 or frame_h <= 0:
+            return None, "none"
+
+        detector_kind, detector = _create_face_detector(cv2, frame_w, frame_h, paths=paths)
+        if detector is None:
+            return None, detector_kind
+
+        step = max(1, frame_count // max(1, sample_count))
+        indices = list(range(0, frame_count, step))[:sample_count]
+        corner_boxes: list[tuple[int, int, int, int]] = []
+        for idx in indices:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                continue
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            boxes = _detect_faces_in_frame(detector_kind, detector, frame, gray)
+            if boxes:
+                largest = max(boxes, key=lambda b: b[2] * b[3])
+                if _is_webcam_box(*largest, frame_w, frame_h):
+                    corner_boxes.append(largest)
+        return _median_box(corner_boxes), detector_kind
+    finally:
+        cap.release()
 
 
 def detect_content_profile(
