@@ -39,6 +39,38 @@ def assign_unique_filenames(candidates: list[CandidateClip]) -> None:
         cand.filename = name
 
 
+def _derive_fast_title(excerpt: str, fallback: str) -> str:
+    """Build a concise deterministic title from transcript text without calling an LLM."""
+    cleaned = " ".join(excerpt.replace("\n", " ").split()).strip(" .,!?;:\"'")
+    if not cleaned:
+        return fallback
+    words = cleaned.split()[:5]
+    title = " ".join(words).strip(" .,!?;:\"'")
+    return title[:48] if title else fallback
+
+
+def _derive_fast_mood(signals: list[str]) -> str:
+    sig_set = {s.lower() for s in signals}
+    if sig_set & {"audio_peak", "exclamation", "fast_speech"}:
+        return "hype"
+    if sig_set & {"hook_phrase", "question"}:
+        return "tense"
+    return "chill"
+
+
+def prepare_clips_without_llm(candidates: list[CandidateClip]) -> list[CandidateClip]:
+    """Keep every discovered candidate with fast deterministic titles and moods (no LLM call)."""
+    for idx, cand in enumerate(candidates, start=1):
+        cand.decision = Decision.KEEP.value
+        cand.capped_from_keep = False
+        if not cand.title:
+            cand.title = _derive_fast_title(cand.transcript_excerpt, f"Clip {idx:02d}")
+        if not cand.mood:
+            cand.mood = _derive_fast_mood(cand.signals)
+    assign_unique_filenames(candidates)
+    return candidates
+
+
 def evaluate_candidates(
     candidates: list[CandidateClip],
     client: OllamaClient,
