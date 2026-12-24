@@ -25,6 +25,71 @@ from clipdev.storage.paths import escape_ffmpeg_subtitle_path
 
 logger = logging.getLogger(__name__)
 
+_AMF_PROBE_CACHE: dict[str, bool] = {}
+
+
+def _can_use_h264_amf(ffmpeg: str) -> bool:
+    """Probe once per FFmpeg binary whether AMD AMF hardware H.264 encoding actually works."""
+    if ffmpeg in _AMF_PROBE_CACHE:
+        return _AMF_PROBE_CACHE[ffmpeg]
+    try:
+        proc = run_subprocess(
+            [
+                ffmpeg,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=256x256:d=0.2",
+                "-c:v",
+                "h264_amf",
+                "-quality",
+                "speed",
+                "-pix_fmt",
+                "yuv420p",
+                "-f",
+                "null",
+                "-",
+            ],
+            timeout_sec=10,
+        )
+        ok = proc.returncode == 0
+    except Exception:
+        ok = False
+    _AMF_PROBE_CACHE[ffmpeg] = ok
+    logger.info("Hardware encoder probe h264_amf: %s", "available" if ok else "unavailable (falling back to libx264)")
+    return ok
+
+
+def _video_encoder_args(ffmpeg: str, config: ClipDevConfig) -> tuple[str, list[str]]:
+    """Return (encoder_name, ffmpeg_codec_args) honoring config.video_encoder with safe CPU fallback."""
+    pref = (config.video_encoder or "auto").strip().lower()
+    if pref in ("auto", "h264_amf") and _can_use_h264_amf(ffmpeg):
+        qp = max(16, min(35, int(config.video_crf)))
+        return "h264_amf", [
+            "-c:v",
+            "h264_amf",
+            "-quality",
+            "speed",
+            "-rc",
+            "cqp",
+            "-qp_i",
+            str(qp),
+            "-qp_p",
+            str(qp),
+        ]
+    return "libx264", [
+        "-c:v",
+        "libx264",
+        "-preset",
+        config.video_preset,
+        "-crf",
+        str(config.video_crf),
+    ]
+
 
 def _probe_video_dims_and_audio(media_path: Path) -> tuple[int, int, bool]:
     info = ffprobe_json(media_path)
@@ -130,14 +195,10 @@ def render_clip(
     else:
         cmd.append("-an")
 
+    encoder_name, encoder_args = _video_encoder_args(ffmpeg, config)
     cmd.extend(
         [
-            "-c:v",
-            "libx264",
-            "-preset",
-            config.video_preset,
-            "-crf",
-            str(config.video_crf),
+            *encoder_args,
             "-pix_fmt",
             "yuv420p",
             "-movflags",
@@ -148,6 +209,24 @@ def render_clip(
 
     try:
         proc = run_subprocess(cmd, timeout_sec=timeout_sec, cancel_event=cancel_event)
+        if proc.returncode != 0 and encoder_name == "h264_amf":
+            warnings.append("h264_amf encode failed; fell back to libx264 CPU encoding.")
+            logger.warning("h264_amf failed (%s); retrying with libx264.", proc.stderr.strip()[:200])
+            fallback_cmd = [
+                *cmd[: cmd.index("-c:v")],
+                "-c:v",
+                "libx264",
+                "-preset",
+                config.video_preset,
+                "-crf",
+                str(config.video_crf),
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                str(tmp_path),
+            ]
+            proc = run_subprocess(fallback_cmd, timeout_sec=timeout_sec, cancel_event=cancel_event)
         if proc.returncode != 0:
             raise RenderError(f"FFmpeg render failed (code {proc.returncode}): {proc.stderr.strip()[:500]}")
 
