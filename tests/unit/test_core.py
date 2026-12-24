@@ -34,30 +34,31 @@ from clipdev.storage.paths import ClipDevPaths, escape_ffmpeg_subtitle_path, saf
 
 def test_eight_hour_video_produces_eight_batches_with_overlap() -> None:
     windows = build_batch_windows(8 * 3600.0)
-    assert len(windows) == 8
+    # 8 hours / 20 minutes = 24 batches
+    assert len(windows) == 24
     # Batch 1 has no leading overlap, 2-min trailing overlap
     assert windows[0].own_start_sec == 0.0
-    assert windows[0].own_end_sec == 3600.0
+    assert windows[0].own_end_sec == 1200.0
     assert windows[0].download_start_sec == 0.0
-    assert windows[0].download_end_sec == 3720.0
+    assert windows[0].download_end_sec == 1320.0
     # Batch 3 has 2-min overlap on both sides
     b3 = windows[2]
-    assert b3.own_start_sec == 7200.0
-    assert b3.own_end_sec == 10800.0
-    assert b3.download_start_sec == 7080.0
-    assert b3.download_end_sec == 10920.0
+    assert b3.own_start_sec == 2400.0
+    assert b3.own_end_sec == 3600.0
+    assert b3.download_start_sec == 2280.0
+    assert b3.download_end_sec == 3720.0
     # Final batch has no trailing overlap
     assert windows[-1].download_end_sec == 8 * 3600.0
 
 
 def test_overlap_midpoint_ownership_prevents_duplicates() -> None:
-    windows = build_batch_windows(3 * 3600.0)
-    # Candidate centered at 00:59:50 belongs strictly to Batch 1
-    assert windows[0].contains_midpoint(3570.0, 3610.0) is True
-    assert windows[1].contains_midpoint(3570.0, 3610.0) is False
-    # Candidate centered at 01:00:10 belongs strictly to Batch 2
-    assert windows[0].contains_midpoint(3590.0, 3630.0) is False
-    assert windows[1].contains_midpoint(3590.0, 3630.0) is True
+    windows = build_batch_windows(3 * 1200.0)
+    # Candidate centered at 00:19:50 belongs strictly to Batch 1
+    assert windows[0].contains_midpoint(1170.0, 1210.0) is True
+    assert windows[1].contains_midpoint(1170.0, 1210.0) is False
+    # Candidate centered at 00:20:10 belongs strictly to Batch 2
+    assert windows[0].contains_midpoint(1190.0, 1230.0) is False
+    assert windows[1].contains_midpoint(1190.0, 1230.0) is True
 
 
 def test_ollama_json_validation_valid_and_invalid() -> None:
