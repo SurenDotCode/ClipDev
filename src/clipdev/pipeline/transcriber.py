@@ -174,6 +174,7 @@ def transcribe_media_chunked(
             cfg.whisper_model,
             device=cfg.whisper_device,
             compute_type=cfg.whisper_compute_type,
+            cpu_threads=max(1, int(cfg.whisper_cpu_threads)),
         )
     except Exception as exc:
         raise TranscriptionError(
