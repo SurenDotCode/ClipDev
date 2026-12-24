@@ -151,6 +151,7 @@ def test_corrupt_transcript_cache_is_regenerated(tmp_path: Path) -> None:
     window = build_batch_windows(src.duration_sec)[0]
 
     cfg = ClipDevConfig()
+    cfg.enable_llm_evaluation = True
     cfg.video_preset = "ultrafast"
     cfg.music.enabled = False
     stub = _StubOllama()
@@ -193,6 +194,7 @@ def test_corrupt_rendered_output_rerenders_without_rerunning_whisper_or_ollama(t
     window = build_batch_windows(src.duration_sec)[0]
 
     cfg = ClipDevConfig()
+    cfg.enable_llm_evaluation = True
     cfg.video_preset = "ultrafast"
     cfg.music.enabled = False
     stub = _StubOllama()
@@ -229,6 +231,7 @@ def test_cancellation_preserves_checkpoints_and_marks_paused(tmp_path: Path) -> 
     window = build_batch_windows(src.duration_sec)[0]
 
     cfg = ClipDevConfig()
+    cfg.enable_llm_evaluation = True
     runner = BatchRunner(cfg=cfg, paths=paths, ollama_client=_StubOllama())  # type: ignore[arg-type]
     _seed_transcript(runner, paths, src.source_id, window)
 
@@ -252,6 +255,7 @@ def test_failed_render_is_never_marked_done_and_retry_reuses_whisper_ollama(tmp_
     window = build_batch_windows(src.duration_sec)[0]
 
     cfg = ClipDevConfig()
+    cfg.enable_llm_evaluation = True
     cfg.video_preset = "ultrafast"
     cfg.music.enabled = False
     stub = _StubOllama()
