@@ -86,6 +86,7 @@ def test_local_batch_pipeline_end_to_end_and_resume(tmp_path: Path) -> None:
     cfg = ClipDevConfig()
     cfg.video_preset = "ultrafast"
     cfg.music.enabled = False
+    cfg.enable_llm_evaluation = True
     stub_llm = _StubOllamaClient()
     runner = BatchRunner(cfg=cfg, paths=paths, ollama_client=stub_llm)  # type: ignore[arg-type]
 
