@@ -20,7 +20,14 @@ from clipdev.integrations.media_tools import (
     run_subprocess,
     run_subprocess_streaming,
 )
-from clipdev.models import BATCH_DURATION_SEC, BATCH_OVERLAP_SEC, BatchWindow, SourceInfo
+from clipdev.models import (
+    BATCH_DURATION_SEC,
+    BATCH_OVERLAP_SEC,
+    BatchWindow,
+    SourceInfo,
+    TranscriptResult,
+    TranscriptSegment,
+)
 from clipdev.storage.paths import make_source_id
 
 logger = logging.getLogger(__name__)
@@ -166,6 +173,326 @@ def _validate_media_file(path: Path) -> bool:
         return False
 
 
+import re
+
+_VTT_TIME_RE = re.compile(
+    r"(?P<sh>\d+):(?P<sm>\d{2}):(?P<ss>\d{2})\.(?P<sms>\d{3})\s*-->\s*"
+    r"(?P<eh>\d+):(?P<em>\d{2}):(?P<es>\d{2})\.(?P<ems>\d{3})"
+)
+_VTT_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _vtt_ts_to_sec(h: str, m: str, s: str, ms: str) -> float:
+    return int(h) * 3600.0 + int(m) * 60.0 + int(s) + int(ms) / 1000.0
+
+
+def parse_vtt_to_transcript(
+    vtt_text: str,
+    window_start_sec: float,
+    window_end_sec: float,
+) -> TranscriptResult:
+    """Parse WebVTT subtitles into deduplicated TranscriptSegments within [window_start_sec, window_end_sec]."""
+    segments: list[TranscriptSegment] = []
+    lines = vtt_text.replace("\r\n", "\n").splitlines()
+    i = 0
+    last_text = ""
+
+    while i < len(lines):
+        m = _VTT_TIME_RE.search(lines[i])
+        if not m:
+            i += 1
+            continue
+        start_sec = _vtt_ts_to_sec(m.group("sh"), m.group("sm"), m.group("ss"), m.group("sms"))
+        end_sec = _vtt_ts_to_sec(m.group("eh"), m.group("em"), m.group("es"), m.group("ems"))
+        i += 1
+        cue_lines: list[str] = []
+        while i < len(lines) and lines[i].strip() != "":
+            cleaned = _VTT_TAG_RE.sub("", lines[i]).strip()
+            if cleaned and not cleaned.isdigit():
+                cue_lines.append(cleaned)
+            i += 1
+        if end_sec < window_start_sec or start_sec > window_end_sec:
+            continue
+        if not cue_lines:
+            continue
+        # YouTube auto-subs repeat the previous line on top of the new line; take only new text
+        text = " ".join(cue_lines).strip()
+        if last_text and text.startswith(last_text):
+            new_part = text[len(last_text) :].strip()
+            if not new_part:
+                continue
+            text = new_part
+        elif text == last_text:
+            continue
+        if not text:
+            continue
+        last_text = text
+        clamped_s = max(window_start_sec, start_sec)
+        clamped_e = min(window_end_sec, max(clamped_s + 0.1, end_sec))
+        segments.append(TranscriptSegment(start=round(clamped_s, 3), end=round(clamped_e, 3), text=text, words=[]))
+
+    total_dur = max(1.0, window_end_sec - window_start_sec)
+    speech_dur = sum(max(0.0, s.end - s.start) for s in segments)
+    speech_ratio = min(1.0, speech_dur / total_dur)
+    return TranscriptResult(language="en", segments=segments, speech_ratio=speech_ratio, model_name="youtube-captions")
+
+
+def download_youtube_transcript(
+    source: SourceInfo,
+    window: BatchWindow,
+    batch_cache_dir: Path,
+    cancel_event: Any | None = None,
+    timeout_sec: float = 60.0,
+) -> TranscriptResult | None:
+    """Fetch YouTube auto/manual subtitles (~3-5s, no video/audio download). Returns None if unavailable."""
+    if source.source_type != "url":
+        return None
+    batch_cache_dir.mkdir(parents=True, exist_ok=True)
+    tmp_stem = f".subs_b{window.batch_index}"
+    tmp_template = str(batch_cache_dir / f"{tmp_stem}.%(ext)s")
+
+    cmd = [
+        *_yt_dlp_base_cmd(),
+        *_yt_dlp_js_runtime_args(),
+        "--no-playlist",
+        "--skip-download",
+        "--write-sub",
+        "--write-auto-sub",
+        "--sub-lang",
+        "en,en-US,en-GB,en-orig",
+        "--sub-format",
+        "vtt",
+        "-o",
+        tmp_template,
+        source.source_locator,
+    ]
+    try:
+        proc = run_subprocess(cmd, timeout_sec=timeout_sec, cancel_event=cancel_event)
+    except CancelledError:
+        for leftover in batch_cache_dir.glob(f"{tmp_stem}*"):
+            leftover.unlink(missing_ok=True)
+        raise
+    except Exception as exc:
+        logger.debug("YouTube caption fetch skipped: %s", exc)
+        return None
+
+    vtt_files = sorted(batch_cache_dir.glob(f"{tmp_stem}*.vtt"))
+    try:
+        if proc.returncode != 0 and not vtt_files:
+            return None
+        if not vtt_files:
+            return None
+        raw = vtt_files[0].read_text(encoding="utf-8", errors="ignore")
+        result = parse_vtt_to_transcript(raw, window.download_start_sec, window.download_end_sec)
+        if not result.segments:
+            return None
+        return result
+    finally:
+        for leftover in batch_cache_dir.glob(f"{tmp_stem}*"):
+            leftover.unlink(missing_ok=True)
+
+
+def _validate_audio_file(path: Path) -> bool:
+    if not path.is_file() or path.stat().st_size == 0:
+        return False
+    try:
+        info = ffprobe_json(path)
+        streams = info.get("streams", [])
+        fmt = info.get("format", {})
+        has_audio = any(s.get("codec_type") == "audio" for s in streams)
+        dur = float(fmt.get("duration") or 0.0)
+        return has_audio and dur > 0.0
+    except Exception:
+        return False
+
+
+def download_batch_audio(
+    source: SourceInfo,
+    window: BatchWindow,
+    batch_cache_dir: Path,
+    cancel_event: Any | None = None,
+    progress_cb: Callable[[str], None] | None = None,
+    timeout_sec: float = 1800.0,
+    concurrent_fragments: int = 4,
+) -> Path:
+    """Download ONLY the audio track for the selected YouTube batch window.
+
+    Audio-only batches are ~20-30x smaller than 1080p video, so transcription,
+    candidate discovery, and Ollama evaluation run first, and video is fetched
+    only for the selected candidate slices.
+    """
+    batch_cache_dir.mkdir(parents=True, exist_ok=True)
+    target_path = batch_cache_dir / f"audio_b{window.batch_index}.m4a"
+    if target_path.exists():
+        if _validate_audio_file(target_path):
+            logger.info("Reusing validated cached audio segment: %s", target_path)
+            return target_path
+        logger.warning("Removing corrupt/incomplete cached audio: %s", target_path)
+        target_path.unlink(missing_ok=True)
+
+    start_ts = _format_hms(window.download_start_sec)
+    end_ts = _format_hms(window.download_end_sec)
+    tmp_stem = f".audio_b{window.batch_index}.downloading"
+    tmp_template = str(batch_cache_dir / f"{tmp_stem}.%(ext)s")
+
+    cmd = [
+        *_yt_dlp_base_cmd(),
+        *_yt_dlp_js_runtime_args(),
+        "--ffmpeg-location",
+        resolve_ffmpeg(),
+        "--no-playlist",
+        "--continue",
+        "--newline",
+        "-N",
+        str(max(1, int(concurrent_fragments))),
+        "--download-sections",
+        f"*{start_ts}-{end_ts}",
+        "-f",
+        "bestaudio[ext=m4a]/bestaudio/best",
+        "-x",
+        "--audio-format",
+        "m4a",
+        "-o",
+        tmp_template,
+        source.source_locator,
+    ]
+    last_emit = [0.0]
+
+    def _on_line(line: str) -> None:
+        if progress_cb is None:
+            return
+        if line.startswith("[download]") or "time=" in line or line.startswith("[ExtractAudio]"):
+            now = time.monotonic()
+            if now - last_emit[0] >= 1.0 or "100%" in line or line.startswith("[ExtractAudio]"):
+                last_emit[0] = now
+                progress_cb(line[:140])
+
+    try:
+        proc = run_subprocess_streaming(cmd, on_line=_on_line, timeout_sec=timeout_sec, cancel_event=cancel_event)
+    except CancelledError:
+        for leftover in batch_cache_dir.glob(f"{tmp_stem}*"):
+            if leftover.is_file():
+                leftover.unlink(missing_ok=True)
+        raise
+    except subprocess.TimeoutExpired as exc:
+        raise DownloadError(
+            f"Audio download timed out after {int(timeout_sec)}s for {window.label} "
+            f"({start_ts}–{end_ts}). Partial files were kept so retry can resume."
+        ) from exc
+    except Exception:
+        for leftover in batch_cache_dir.glob(f"{tmp_stem}*"):
+            if leftover.is_file():
+                leftover.unlink(missing_ok=True)
+        raise
+
+    if proc.returncode != 0:
+        for leftover in batch_cache_dir.glob(f"{tmp_stem}*"):
+            if leftover.is_file():
+                leftover.unlink(missing_ok=True)
+        err_text = proc.stderr.strip()
+        err_lines = [ln for ln in err_text.splitlines() if ln.strip().startswith("ERROR:")]
+        summary = " | ".join(err_lines) if err_lines else err_text[-500:]
+        raise DownloadError(f"yt-dlp audio download failed for {window.label}: {summary[:500]}")
+
+    candidates = [p for p in batch_cache_dir.glob(f"{tmp_stem}.*") if p.is_file() and ".part" not in p.name]
+    for cand in candidates:
+        if _validate_audio_file(cand):
+            cand.replace(target_path)
+            return target_path
+        cand.unlink(missing_ok=True)
+
+    raise DownloadError(f"Downloaded audio for {window.label} is missing or unreadable.")
+
+
+def download_clip_slice(
+    source: SourceInfo,
+    start_sec: float,
+    end_sec: float,
+    target_path: Path,
+    cancel_event: Any | None = None,
+    progress_cb: Callable[[str], None] | None = None,
+    timeout_sec: float = 600.0,
+    concurrent_fragments: int = 4,
+) -> Path:
+    """Download a single candidate clip video slice (stream copy) for audio-first YouTube batches."""
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    if target_path.exists():
+        if _validate_media_file(target_path):
+            return target_path
+        target_path.unlink(missing_ok=True)
+
+    start_ts = _format_hms(max(0.0, start_sec))
+    end_ts = _format_hms(max(start_sec + 1.0, end_sec))
+    tmp_stem = f".{target_path.stem}.downloading"
+    tmp_template = str(target_path.parent / f"{tmp_stem}.%(ext)s")
+
+    cmd = [
+        *_yt_dlp_base_cmd(),
+        *_yt_dlp_js_runtime_args(),
+        "--ffmpeg-location",
+        resolve_ffmpeg(),
+        "--no-playlist",
+        "--continue",
+        "--newline",
+        "-N",
+        str(max(1, int(concurrent_fragments))),
+        "--download-sections",
+        f"*{start_ts}-{end_ts}",
+        "--merge-output-format",
+        "mp4",
+        "-f",
+        "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
+        "-o",
+        tmp_template,
+        source.source_locator,
+    ]
+    last_emit = [0.0]
+
+    def _on_line(line: str) -> None:
+        if progress_cb is None:
+            return
+        if line.startswith("[download]") or "time=" in line or line.startswith("[Merger]"):
+            now = time.monotonic()
+            if now - last_emit[0] >= 1.0 or "100%" in line or line.startswith("[Merger]"):
+                last_emit[0] = now
+                progress_cb(line[:140])
+
+    try:
+        proc = run_subprocess_streaming(cmd, on_line=_on_line, timeout_sec=timeout_sec, cancel_event=cancel_event)
+    except CancelledError:
+        for leftover in target_path.parent.glob(f"{tmp_stem}*"):
+            if leftover.is_file():
+                leftover.unlink(missing_ok=True)
+        raise
+    except subprocess.TimeoutExpired as exc:
+        raise DownloadError(
+            f"Clip slice download timed out after {int(timeout_sec)}s ({start_ts}–{end_ts})."
+        ) from exc
+    except Exception:
+        for leftover in target_path.parent.glob(f"{tmp_stem}*"):
+            if leftover.is_file():
+                leftover.unlink(missing_ok=True)
+        raise
+
+    if proc.returncode != 0:
+        for leftover in target_path.parent.glob(f"{tmp_stem}*"):
+            if leftover.is_file():
+                leftover.unlink(missing_ok=True)
+        err_text = proc.stderr.strip()
+        err_lines = [ln for ln in err_text.splitlines() if ln.strip().startswith("ERROR:")]
+        summary = " | ".join(err_lines) if err_lines else err_text[-500:]
+        raise DownloadError(f"yt-dlp clip slice download failed ({start_ts}–{end_ts}): {summary[:500]}")
+
+    candidates = [p for p in target_path.parent.glob(f"{tmp_stem}.*") if p.is_file() and ".part" not in p.name]
+    for cand in candidates:
+        if _validate_media_file(cand):
+            cand.replace(target_path)
+            return target_path
+        cand.unlink(missing_ok=True)
+
+    raise DownloadError(f"Downloaded clip slice ({start_ts}–{end_ts}) is missing or unreadable.")
+
+
 def download_batch_segment(
     source: SourceInfo,
     window: BatchWindow,
@@ -173,6 +500,7 @@ def download_batch_segment(
     cancel_event: Any | None = None,
     progress_cb: Callable[[str], None] | None = None,
     timeout_sec: float = 3600.0,
+    concurrent_fragments: int = 4,
 ) -> Path:
     """Download or extract ONLY the selected batch time window.
 
@@ -247,6 +575,8 @@ def download_batch_segment(
         "--no-playlist",
         "--continue",
         "--newline",
+        "-N",
+        str(max(1, int(concurrent_fragments))),
         "--download-sections",
         f"*{start_ts}-{end_ts}",
         "--merge-output-format",
