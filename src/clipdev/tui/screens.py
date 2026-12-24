@@ -313,7 +313,7 @@ class BatchSelectScreen(Screen):
             yield Static(
                 f"Duration: {format_timestamp(self.source.duration_sec)} | "
                 f"{self.source.width}x{self.source.height} | "
-                f"{len(self.windows)} one-hour batch(es) (2-min overlap on internal boundaries)",
+                f"{len(self.windows)} 20-min batch(es) (2-min overlap on internal boundaries)",
                 classes="subtitle",
             )
             with Vertical(id="batch-list"):
