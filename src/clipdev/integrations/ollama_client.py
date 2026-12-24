@@ -38,6 +38,121 @@ class EvaluationDecision:
     mood: str  # "funny" | "hype" | "tense" | "chill"
 
 
+@dataclass(frozen=True)
+class SelectedMoment:
+    start_sec: float
+    end_sec: float
+    title: str
+    mood: str  # "funny" | "hype" | "tense" | "chill"
+
+
+def _fmt_mmss(sec: float) -> str:
+    total = max(0, int(round(sec)))
+    h, rem = divmod(total, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h:d}:{m:02d}:{s:02d}" if h > 0 else f"{m:02d}:{s:02d}"
+
+
+def format_transcript_for_llm(
+    segments: list[Any],
+    max_chars: int = 4500,
+    group_sec: float = 15.0,
+) -> str:
+    """Group short caption cues into compact timestamped lines for fast CPU LLM inference."""
+    grouped: list[tuple[float, list[str]]] = []
+    for seg in segments:
+        text = " ".join(str(seg.text).split()).strip()
+        if not text:
+            continue
+        if not grouped or float(seg.start) - grouped[-1][0] >= group_sec:
+            grouped.append((float(seg.start), [text]))
+        else:
+            grouped[-1][1].append(text)
+
+    lines: list[str] = []
+    total_len = 0
+    for start_s, parts in grouped:
+        line = f"[{int(round(start_s))}s] {' '.join(parts)}"
+        if total_len + len(line) + 1 > max_chars:
+            break
+        lines.append(line)
+        total_len += len(line) + 1
+    return "\n".join(lines)
+
+
+def parse_viral_moments(
+    raw_text: str,
+    window_start_sec: float,
+    window_end_sec: float,
+    min_dur_sec: float = 15.0,
+    max_dur_sec: float = 65.0,
+    max_moments: int = 12,
+) -> list[SelectedMoment]:
+    """Strictly parse and validate a whole-batch list of viral moments from Ollama JSON."""
+    text = raw_text.strip()
+    if not text:
+        raise LLMValidationError("LLM returned an empty response.")
+
+    candidate_json = text
+    fence_match = _JSON_FENCE_RE.search(text)
+    if fence_match:
+        candidate_json = fence_match.group(1)
+    elif not text.startswith("{"):
+        start = text.find("{")
+        end = text.rfind("}")
+        if start != -1 and end > start:
+            candidate_json = text[start : end + 1]
+
+    try:
+        data = json.loads(candidate_json)
+    except json.JSONDecodeError as exc:
+        raise LLMValidationError(f"Malformed LLM JSON: {exc}") from exc
+
+    if not isinstance(data, dict):
+        raise LLMValidationError("LLM JSON must be an object containing a 'moments' list.")
+    raw_list = data.get("moments") or data.get("key_moments") or data.get("clips")
+    if not isinstance(raw_list, list):
+        raw_list = next((v for v in data.values() if isinstance(v, list)), None)
+    if not isinstance(raw_list, list):
+        raise LLMValidationError("LLM JSON must be an object containing a 'moments' list.")
+
+    parsed: list[SelectedMoment] = []
+    for item in raw_list:
+        if not isinstance(item, dict):
+            continue
+        try:
+            s = float(item["start_sec"])
+            e = float(item["end_sec"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        s = max(window_start_sec, s)
+        e = min(window_end_sec, e)
+        if e - s < min_dur_sec:
+            e = min(window_end_sec, s + min_dur_sec)
+        if e - s > max_dur_sec:
+            e = s + max_dur_sec
+        if e - s < min(5.0, min_dur_sec):
+            continue
+        raw_mood = str(item.get("mood", "hype")).strip().lower()
+        mood = raw_mood if raw_mood in _ALLOWED_MOODS else "hype"
+        raw_title = re.sub(r"\s+", " ", str(item.get("title", ""))).strip()
+        if not raw_title:
+            raw_title = f"Moment {_fmt_mmss(s)}"
+        title = raw_title[:50].strip(" -_.,;:")
+        parsed.append(SelectedMoment(start_sec=round(s, 3), end_sec=round(e, 3), title=title, mood=mood))
+
+    # Sort chronologically and drop overlapping duplicates
+    parsed.sort(key=lambda m: (m.start_sec, m.end_sec))
+    non_overlapping: list[SelectedMoment] = []
+    for m in parsed:
+        if non_overlapping and m.start_sec < non_overlapping[-1].end_sec - 5.0:
+            continue
+        non_overlapping.append(m)
+        if len(non_overlapping) >= max_moments:
+            break
+    return non_overlapping
+
+
 def parse_and_validate_decision(raw_text: str) -> EvaluationDecision:
     """Strictly parse and validate the LLM's KEEP/SKIP JSON response.
 
@@ -180,7 +295,8 @@ class OllamaClient:
             "prompt": prompt,
             "stream": False,
             "format": "json",
-            "options": {"temperature": 0.2},
+            "keep_alive": self.cfg.ollama_keep_alive,
+            "options": {"temperature": 0.2, "num_ctx": 2048, "num_predict": 256},
         }
         try:
             with httpx.Client(timeout=self.timeout) as client:
@@ -259,3 +375,80 @@ class OllamaClient:
                     + f"\n\nYour previous reply was invalid ({exc}). Reply ONLY with valid JSON containing decision, title, and mood."
                 )
         raise LLMValidationError(f"LLM failed validation after {max_retries + 1} attempts: {last_error}")
+
+    def select_viral_moments(
+        self,
+        segments: list[Any],
+        window_start_sec: float,
+        window_end_sec: float,
+        profile_label: str,
+        source_title: str = "",
+        min_dur_sec: float = 15.0,
+        max_dur_sec: float = 60.0,
+        max_moments: int = 10,
+        max_retries: int = 1,
+        chunk_sec: float = 600.0,
+    ) -> list[SelectedMoment]:
+        """Analyze the entire batch transcript in fast CPU-friendly 10-min chunks and return ALL strong moments."""
+        if not segments:
+            return []
+
+        all_moments: list[SelectedMoment] = []
+        per_chunk_max = max(2, min(5, max_moments))
+        cur_start = window_start_sec
+        while cur_start < window_end_sec:
+            cur_end = min(window_end_sec, cur_start + chunk_sec)
+            chunk_segs = [s for s in segments if float(s.end) >= cur_start and float(s.start) <= cur_end]
+            body = format_transcript_for_llm(chunk_segs, max_chars=2400, group_sec=30.0)
+            cur_start_copy = cur_start
+            cur_start = cur_end
+            if not body.strip():
+                continue
+
+            prompt = (
+                "Pick the best standout, attention-holding short-form clip moments from this transcript.\n"
+                "Return ONLY JSON:\n"
+                '{"moments": [{"start_sec": 120, "end_sec": 155, "title": "Short Title", "mood": "funny|hype|tense|chill"}]}\n'
+                f"Rules: duration {int(min_dur_sec)}-{int(max_dur_sec)}s, timestamps inside [{int(cur_start_copy)}, {int(cur_end)}], "
+                f"max {per_chunk_max} non-overlapping moments. Skip filler/dead air.\n"
+                f"Show: {source_title or 'Video'} ({profile_label})\n\n"
+                f"{body}\n"
+            )
+            last_error: Exception | None = None
+            for attempt in range(max_retries + 1):
+                try:
+                    raw = self.generate_json(prompt)
+                    found = parse_viral_moments(
+                        raw,
+                        window_start_sec=cur_start_copy,
+                        window_end_sec=cur_end,
+                        min_dur_sec=min_dur_sec,
+                        max_dur_sec=max_dur_sec,
+                        max_moments=per_chunk_max,
+                    )
+                    all_moments.extend(found)
+                    last_error = None
+                    break
+                except (LLMValidationError, OllamaError) as exc:
+                    last_error = exc
+                    logger.warning(
+                        "LLM chunk [%d-%d] failed (attempt %d/%d): %s",
+                        int(cur_start_copy),
+                        int(cur_end),
+                        attempt + 1,
+                        max_retries + 1,
+                        exc,
+                    )
+                    prompt += f"\nPrevious error: {exc}. Reply ONLY with valid JSON."
+            if last_error is not None:
+                logger.warning("Skipping timed-out/invalid LLM chunk [%d-%d]: %s", int(cur_start_copy), int(cur_end), last_error)
+
+        all_moments.sort(key=lambda m: (m.start_sec, m.end_sec))
+        deduped: list[SelectedMoment] = []
+        for m in all_moments:
+            if deduped and m.start_sec < deduped[-1].end_sec - 5.0:
+                continue
+            deduped.append(m)
+            if len(deduped) >= max_moments:
+                break
+        return deduped
