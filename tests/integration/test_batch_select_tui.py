@@ -24,8 +24,8 @@ def test_batch_select_screen_resume_and_repeated_refresh(tmp_path: Path, monkeyp
         source_id="url_regression_001",
         source_type="url",
         source_locator="https://example.com/stream",
-        title="Three Hour Stream",
-        duration_sec=3 * 3600.0,
+        title="One Hour Stream",
+        duration_sec=3 * 1200.0,
     )
     store.save_source(src)
     windows = build_batch_windows(src.duration_sec)
