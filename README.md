@@ -28,7 +28,7 @@ Most of the local ai clippers require high computation power since you have to r
 
 <table>
 <tr>
-<td align="center" width="25%"><b>20 minutes batches</b><br><sub>2-min overlap, no duplicate clips</sub></td>
+<td align="center" width="25%"><b>20 minute batches</b><br><sub>2-min overlap, no duplicate clips</sub></td>
 <td align="center" width="25%"><b>100% Local</b><br><sub>faster-whisper + Ollama + FFmpeg</sub></td>
 <td align="center" width="25%"><b>1080×1920</b><br><sub>dynamic face crop &amp; facecam stack</sub></td>
 <td align="center" width="25%"><b>Resumable</b><br><sub>atomic manifests &amp; checkpoints</sub></td>
