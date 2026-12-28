@@ -118,7 +118,7 @@ uv run clipdev --help
 
 ---
 
-## System Requirements
+## System Prerequisites
 
 | Component | Details |
 | :--- | :--- |
