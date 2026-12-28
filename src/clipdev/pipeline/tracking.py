@@ -241,6 +241,23 @@ def detect_scenes_list(
     ]
 
 
+def _compute_mouth_patch(cv2_mod: Any, frame: Any, bbox_xyxy: tuple[float, float, float, float]) -> Any | None:
+    """Extract a tiny normalized grayscale patch covering the lower-face mouth region."""
+    h, w = frame.shape[:2]
+    x1, y1, x2, y2 = bbox_xyxy
+    bw = max(1.0, x2 - x1)
+    bh = max(1.0, y2 - y1)
+    mx1 = max(0, min(w - 1, int(round(x1 + bw * 0.20))))
+    mx2 = max(mx1 + 1, min(w, int(round(x1 + bw * 0.80))))
+    my1 = max(0, min(h - 1, int(round(y1 + bh * 0.62))))
+    my2 = max(my1 + 1, min(h, int(round(y1 + bh * 0.96))))
+    roi = frame[my1:my2, mx1:mx2]
+    if roi.size == 0:
+        return None
+    gray = cv2_mod.cvtColor(roi, cv2_mod.COLOR_BGR2GRAY)
+    return cv2_mod.resize(gray, (32, 16))
+
+
 def track_video_faces(
     media_path: Path,
     scenes: list[Scene] | None = None,
@@ -252,6 +269,7 @@ def track_video_faces(
     tracker_max_age: int = 3,
     detector: FaceDetector | None = None,
     paths: ClipDevPaths | None = None,
+    measure_mouth_activity: bool = False,
 ) -> tuple[list[Scene], list[dict[str, Any]], dict[str, Any]]:
     """Sample frames, run FaceDetector once per frame, reset FaceTracker at hard cuts.
 
@@ -296,6 +314,7 @@ def track_video_faces(
         total_detections = 0
         infer_ms: list[float] = []
         prev_confirmed_ids: set[int] = set()
+        prev_mouth_patches: dict[int, Any] = {}
         frames_sampled = 0
 
         for idx in range(0, total_frames, step):
@@ -310,6 +329,7 @@ def track_video_faces(
             if current_scene_id is not None and sc.scene_id != current_scene_id:
                 tracker.reset()
                 prev_confirmed_ids.clear()
+                prev_mouth_patches.clear()
             current_scene_id = sc.scene_id
 
             small = cv2.resize(frame, (target_w, target_h)) if (target_w != src_w or target_h != src_h) else frame
@@ -331,11 +351,24 @@ def track_video_faces(
                 prev_confirmed_ids = confirmed_ids
 
             if visible_tracks:
+                track_dicts: list[dict[str, Any]] = []
+                for tr in visible_tracks:
+                    td = tr.to_dict()
+                    if measure_mouth_activity:
+                        patch = _compute_mouth_patch(cv2, frame, tr.bbox_xyxy)
+                        activity = 0.0
+                        if patch is not None:
+                            prev = prev_mouth_patches.get(tr.track_id)
+                            if prev is not None and prev.shape == patch.shape:
+                                activity = float(cv2.absdiff(prev, patch).mean()) / 255.0
+                            prev_mouth_patches[tr.track_id] = patch
+                        td["mouth_activity"] = round(activity, 5)
+                    track_dicts.append(td)
                 frame_tracks.append(
                     {
                         "timestamp": ts,
                         "scene_id": sc.scene_id,
-                        "tracks": [tr.to_dict() for tr in visible_tracks],
+                        "tracks": track_dicts,
                     }
                 )
 
