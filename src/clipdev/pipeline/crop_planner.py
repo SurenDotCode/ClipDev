@@ -125,6 +125,52 @@ def _two_face_too_wide(tracks: list[dict[str, Any]], crop_w: int) -> bool:
     return span > crop_w * 0.78
 
 
+def _select_active_speaker_id(
+    entry_tracks: list[dict[str, Any]],
+    activity_ema: dict[int, float],
+    current_tid: int | None,
+    ts: float,
+    last_switch_ts: float,
+    min_dwell_sec: float = 1.5,
+    switch_margin: float = 1.25,
+    ema_alpha: float = 0.45,
+) -> tuple[int | None, bool]:
+    """Podcast-only active-speaker selector with EMA smoothing and dwell hysteresis.
+
+    Returns (chosen_track_id, did_switch).
+    """
+    visible: dict[int, dict[str, Any]] = {}
+    for tr in entry_tracks:
+        tid = int(tr["track_id"])
+        act = float(tr.get("mouth_activity", 0.0))
+        prev = activity_ema.get(tid, act)
+        activity_ema[tid] = (1.0 - ema_alpha) * prev + ema_alpha * act
+        visible[tid] = tr
+
+    if not visible:
+        return current_tid, False
+
+    confirmed = [tid for tid, tr in visible.items() if tr.get("is_confirmed")]
+    pool = confirmed if confirmed else list(visible.keys())
+
+    if current_tid is None or current_tid not in visible:
+        best = max(pool, key=lambda tid: activity_ema.get(tid, 0.0))
+        return best, current_tid is not None
+
+    if len(pool) < 2:
+        return current_tid, False
+
+    challenger = max(pool, key=lambda tid: activity_ema.get(tid, 0.0))
+    if challenger == current_tid:
+        return current_tid, False
+
+    cur_score = activity_ema.get(current_tid, 0.0)
+    chal_score = activity_ema.get(challenger, 0.0)
+    if (ts - last_switch_ts) >= min_dwell_sec and chal_score > max(0.012, cur_score * switch_margin):
+        return challenger, True
+    return current_tid, False
+
+
 def plan_dynamic_crop(
     source_width: int,
     source_height: int,
@@ -133,6 +179,7 @@ def plan_dynamic_crop(
     smoothing_strength: float = 0.35,
     min_confidence: float = 0.55,
     deadzone_pct: float = 0.02,
+    speaker_switching: bool = False,
 ) -> CropPlan:
     """Build a smoothed, scene-reset dynamic CropPlan from tracked faces.
 
@@ -155,9 +202,10 @@ def plan_dynamic_crop(
         if not sc_frames:
             continue
 
-        for e in sc_frames:
-            if _two_face_too_wide(e.get("tracks", []), crop_w):
-                wide_multi_face_count += 1
+        if not speaker_switching:
+            for e in sc_frames:
+                if _two_face_too_wide(e.get("tracks", []), crop_w):
+                    wide_multi_face_count += 1
 
         primary_tid = _select_scene_primary_track_id(sc_frames)
         if primary_tid is None:
@@ -166,11 +214,30 @@ def plan_dynamic_crop(
         # Reset smoothing state at the start of every scene
         smooth_cx: float | None = None
         smooth_cy: float | None = None
+        active_tid: int | None = primary_tid
+        activity_ema: dict[int, float] = {}
+        last_switch_ts = float(sc_frames[0]["timestamp"])
 
         for entry in sc_frames:
             ts = float(entry["timestamp"])
+            entry_tracks = entry.get("tracks", [])
+            if speaker_switching:
+                next_tid, did_switch = _select_active_speaker_id(
+                    entry_tracks,
+                    activity_ema,
+                    active_tid,
+                    ts,
+                    last_switch_ts,
+                )
+                if next_tid is not None:
+                    active_tid = next_tid
+                if did_switch:
+                    # Snap cleanly on speaker switch like a multi-cam podcast cut
+                    smooth_cx, smooth_cy = None, None
+                    last_switch_ts = ts
+
             chosen = next(
-                (t for t in entry.get("tracks", []) if int(t["track_id"]) == primary_tid),
+                (t for t in entry_tracks if int(t["track_id"]) == active_tid),
                 None,
             )
             if chosen is None:
@@ -200,7 +267,7 @@ def plan_dynamic_crop(
                     center_x=smooth_cx,
                     center_y=smooth_cy,
                     confidence=conf,
-                    track_id=primary_tid,
+                    track_id=active_tid if active_tid is not None else primary_tid,
                     scene_id=sc.scene_id,
                 )
             )
@@ -254,18 +321,32 @@ def slice_crop_plan_for_clip(
     )
 
 
-def _downsample_keyframes(kfs: list[CropKeyframe], max_points: int = 16) -> list[CropKeyframe]:
+def _downsample_keyframes(kfs: list[CropKeyframe], max_points: int = 24) -> list[CropKeyframe]:
+    """Downsample keyframes while ALWAYS preserving scene boundaries and speaker-switch frames."""
     if len(kfs) <= max_points:
         return kfs
-    step = (len(kfs) - 1) / float(max_points - 1)
-    selected = [kfs[int(round(i * step))] for i in range(max_points)]
-    return selected
+    must_keep: set[int] = {0, len(kfs) - 1}
+    for i in range(1, len(kfs)):
+        if kfs[i].scene_id != kfs[i - 1].scene_id or kfs[i].track_id != kfs[i - 1].track_id:
+            must_keep.add(i - 1)
+            must_keep.add(i)
+    if len(must_keep) >= max_points:
+        return [kfs[i] for i in sorted(must_keep)]
+
+    remaining_budget = max_points - len(must_keep)
+    others = [i for i in range(len(kfs)) if i not in must_keep]
+    if remaining_budget > 0 and others:
+        step = (len(others) - 1) / float(max(1, remaining_budget - 1))
+        for j in range(remaining_budget):
+            must_keep.add(others[int(round(j * step))])
+    return [kfs[i] for i in sorted(must_keep)]
 
 
-def build_ffmpeg_crop_xy_expr(plan: CropPlan, max_points: int = 16) -> tuple[int, int, str, str]:
+def build_ffmpeg_crop_xy_expr(plan: CropPlan, max_points: int = 24) -> tuple[int, int, str, str]:
     """Build safe, clamped FFmpeg `crop=w:h:x:y` expressions from a clip-relative CropPlan.
 
-    Interpolates linearly within a scene and steps cleanly across scene boundaries.
+    Interpolates linearly only within the same (scene_id, track_id).
+    Steps instantaneously at exact scene cut boundaries and speaker switches.
     """
     crop_w, crop_h = plan.crop_dimensions()
     if not plan.keyframes:
@@ -273,33 +354,41 @@ def build_ffmpeg_crop_xy_expr(plan: CropPlan, max_points: int = 16) -> tuple[int
         x0, y0 = _clamp_top_left(cx, cy, crop_w, crop_h, plan.source_width, plan.source_height)
         return crop_w, crop_h, str(int(round(x0))), str(int(round(y0)))
 
+    scene_start_map = {sc.scene_id: sc.start_time for sc in plan.scene_ranges}
     kfs = _downsample_keyframes(sorted(plan.keyframes, key=lambda k: k.timestamp), max_points=max_points)
     pts = [
-        (kf.timestamp, kf.scene_id, *_clamp_top_left(kf.center_x, kf.center_y, crop_w, crop_h, plan.source_width, plan.source_height))
+        (
+            kf.timestamp,
+            kf.scene_id,
+            kf.track_id,
+            *_clamp_top_left(kf.center_x, kf.center_y, crop_w, crop_h, plan.source_width, plan.source_height),
+        )
         for kf in kfs
     ]
     if len(pts) == 1:
-        _, _, x0, y0 = pts[0]
+        _, _, _, x0, y0 = pts[0]
         return crop_w, crop_h, str(int(round(x0))), str(int(round(y0)))
 
     max_x = max(0, plan.source_width - crop_w)
     max_y = max(0, plan.source_height - crop_h)
 
     def _build_axis(coord_idx: int, max_val: int) -> str:
-        # Build nested if(lt(t, t1), expr, ...) right-to-left
+        # Build nested if(lt(t, switch_t), expr, ...) right-to-left
         expr = f"{pts[-1][coord_idx]:.1f}"
         for i in range(len(pts) - 2, -1, -1):
-            t0, s0 = pts[i][0], pts[i][1]
+            t0, s0, tid0 = pts[i][0], pts[i][1], pts[i][2]
             v0 = pts[i][coord_idx]
-            t1, s1 = pts[i + 1][0], pts[i + 1][1]
+            t1, s1, tid1 = pts[i + 1][0], pts[i + 1][1], pts[i + 1][2]
             v1 = pts[i + 1][coord_idx]
             dt = max(0.001, t1 - t0)
-            if s0 == s1 and abs(v1 - v0) > 0.5:
+            if s0 == s1 and tid0 == tid1 and abs(v1 - v0) > 0.5:
+                switch_t = t1
                 seg = f"{v0:.1f}+({v1 - v0:.1f})*(t-{t0:.3f})/{dt:.3f}"
             else:
-                # Hard scene cut (or stationary): hold constant without cross-scene interpolation
+                # Hard scene cut (use exact scene start time!) or speaker switch (instant snap)
+                switch_t = scene_start_map.get(s1, t1) if s0 != s1 else t1
                 seg = f"{v0:.1f}"
-            expr = f"if(lt(t\\,{t1:.3f})\\,{seg}\\,{expr})"
+            expr = f"if(lt(t\\,{switch_t:.3f})\\,{seg}\\,{expr})"
         return f"min(max(0\\,{expr})\\,{max_val})"
 
-    return crop_w, crop_h, _build_axis(2, max_x), _build_axis(3, max_y)
+    return crop_w, crop_h, _build_axis(3, max_x), _build_axis(4, max_y)
