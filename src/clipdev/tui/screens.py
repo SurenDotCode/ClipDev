@@ -208,15 +208,26 @@ class HomeScreen(Screen):
 
     @work(thread=True)
     def _load_readiness(self) -> None:
+        import os
+
         hw = inspect_hardware()
-        ollama_exe = resolve_ollama()
         cfg = load_config()
-        status = OllamaClient(cfg).check_status(executable_found=bool(ollama_exe))
+        if cfg.llm_provider == "openai_compat":
+            has_key = bool(os.environ.get(cfg.openai_compat_api_key_env, "").strip())
+            llm_line = (
+                f"LLM: {cfg.openai_compat_model} (API key set via {cfg.openai_compat_api_key_env})"
+                if has_key
+                else f"LLM: {cfg.openai_compat_model} (MISSING env var {cfg.openai_compat_api_key_env})"
+            )
+        else:
+            ollama_exe = resolve_ollama()
+            status = OllamaClient(cfg).check_status(executable_found=bool(ollama_exe))
+            llm_line = f"Ollama: {status.message}"
         text = (
             f"Hardware: {hw.logical_cores} threads | {hw.available_ram_gb:.1f}/{hw.total_ram_gb:.1f} GB RAM | "
             f"{hw.free_disk_gb:.1f} GB disk free\n"
             f"Whisper default: {cfg.whisper_model} ({cfg.whisper_compute_type}, {cfg.whisper_device})\n"
-            f"Ollama: {status.message}"
+            f"{llm_line}"
         )
         self.app.call_from_thread(self.query_one("#readiness-info", Static).update, text)
 
@@ -770,6 +781,10 @@ class SettingsScreen(Screen):
             with Vertical(classes="card"):
                 yield Label("Whisper Model (base / small / medium):")
                 yield Input(value=cfg.whisper_model, id="set-whisper-model")
+                yield Label("LLM Provider (ollama / openai_compat):")
+                yield Input(value=cfg.llm_provider, id="set-llm-provider")
+                yield Label("Remote Model (e.g. gemini-2.5-flash):")
+                yield Input(value=cfg.openai_compat_model, id="set-remote-model")
                 yield Label("Ollama Model (e.g. llama3.2:3b, qwen2.5:3b):")
                 yield Input(value=cfg.ollama_model, id="set-ollama-model")
                 yield Label("Ollama Base URL:")
@@ -788,6 +803,9 @@ class SettingsScreen(Screen):
     def save_all(self) -> None:
         cfg = load_config()
         cfg.whisper_model = self.query_one("#set-whisper-model", Input).value.strip() or "base"
+        prov = self.query_one("#set-llm-provider", Input).value.strip().lower()
+        cfg.llm_provider = prov if prov in ("ollama", "openai_compat") else "ollama"
+        cfg.openai_compat_model = self.query_one("#set-remote-model", Input).value.strip() or "gemini-3.5-flash-lite"
         cfg.ollama_model = self.query_one("#set-ollama-model", Input).value.strip() or "llama3.2:3b"
         cfg.ollama_base_url = self.query_one("#set-ollama-url", Input).value.strip() or "http://127.0.0.1:11434"
         try:
