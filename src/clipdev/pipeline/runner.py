@@ -222,13 +222,11 @@ class BatchRunner:
                 source.source_type == "url"
                 and source.has_audio
                 and self.cfg.transcript_first_llm
-                and media_duration > 300.0
             )
             use_audio_first = (
                 source.source_type == "url"
                 and source.has_audio
                 and (use_transcript_first or self.cfg.audio_first_youtube)
-                and media_duration > 300.0
             )
             used_yt_captions = False
             temp_slice_files: list[Path] = []
@@ -395,24 +393,17 @@ class BatchRunner:
                             )
                         scenes = []
                     else:
-                        # face_crop (talking_head / podcast): skip profile classification, run scenes + tracking directly
+                        # face_crop (talking_head / podcast): skip ALL full-video detection/tracking in Stage 3;
+                        # scene detection + YuNet face tracking runs per-slice during rendering (only on selected clips).
                         detection = DetectionResult(
                             profile=chosen_profile,
                             confidence=1.0,
-                            reason=f"User selected '{chosen_profile}'; running scene & face tracking directly.",
+                            reason=f"User selected '{chosen_profile}'; face tracking deferred to selected clip slices.",
                             speech_ratio=round(transcript.speech_ratio, 4),
                             needs_confirmation=False,
                         )
-                        scenes = (
-                            []
-                            if use_audio_first
-                            else detect_scenes_list(
-                                media_path,
-                                source_offset_sec=window.download_start_sec,
-                                duration_sec=media_duration,
-                                detector_mode=self.cfg.vision.scene_detector,
-                            )
-                        )
+                        scenes = []
+                        emit(Stage.CONTENT_DETECTION, f"Using '{chosen_profile}' directly (tracking deferred to slices).", 1, 1)
                 elif use_audio_first:
                     # Audio-first auto-detect: pick initial profile from metadata + speech_ratio;
                     # visual scene/face detection runs later on each downloaded clip slice.
@@ -459,7 +450,8 @@ class BatchRunner:
                 manifest.profile = chosen_profile
                 manifest.detection = detection
 
-                # Run temporal face tracking + dynamic crop planning only when full video is present
+                # Run temporal face tracking + dynamic crop planning on the full video ONLY for local files
+                # (all YouTube URLs run face tracking strictly per-slice during rendering at analysis_fps).
                 chosen_prof_obj = get_profile(chosen_profile)
                 if not use_audio_first and chosen_prof_obj.layout_mode == "face_crop":
                     scenes, frame_tracks, tracking_stats = track_video_faces(
@@ -662,7 +654,11 @@ class BatchRunner:
                     cand.layout_mode = mode
                     cand.face_box = det_face
                     cand.webcam_box = det_cam
-                    if note and note not in manifest.warnings:
+                    # Suppress premature fallback warning when face tracking / webcam check is deferred to clip slices
+                    deferred_visual = profile.layout_mode in ("face_crop", "facecam_stack") and (
+                        use_audio_first or bool(profile_override)
+                    )
+                    if note and not deferred_visual and note not in manifest.warnings:
                         manifest.warnings.append(note)
                 manifest.set_checkpoint(Stage.LAYOUT.value, True, hashes[Stage.LAYOUT])
                 self.store.save_batch(manifest)
@@ -821,21 +817,8 @@ class BatchRunner:
                             cand.layout_mode = effective_layout
                             if note and note not in manifest.warnings:
                                 manifest.warnings.append(note)
-                        elif profile.layout_mode == "face_crop" and clip_face_box is None:
-                            slice_det = detect_content_profile(
-                                clip_source_video,
-                                source,
-                                speech_ratio=transcript.speech_ratio if transcript else 0.0,
-                                paths=self.paths,
-                            )
-                            clip_face_box = slice_det.primary_face_box
-                            cand.face_box = clip_face_box
-                            effective_layout, note = choose_layout_mode("face_crop", clip_face_box, clip_webcam_box)
-                            cand.layout_mode = effective_layout
-                            if note and note not in manifest.warnings:
-                                manifest.warnings.append(note)
-
-                        if effective_layout == "face_crop":
+                        if profile.layout_mode == "face_crop":
+                            effective_layout = "face_crop"
                             slice_dur = max(0.5, slice_end - slice_start)
                             slice_scenes = detect_scenes_list(
                                 clip_source_video,
@@ -866,6 +849,10 @@ class BatchRunner:
                                 clip_crop_plan = slice_crop_plan_for_clip(clip_crop_plan, cand.start_sec, cand.end_sec)
                                 if clip_crop_plan.fallback_mode == "blur_background":
                                     effective_layout = "blur_background"
+                            if clip_crop_plan is None or not clip_crop_plan.keyframes:
+                                note = "No face detected in clip slice; using centered 9:16 crop fallback."
+                                if note not in manifest.warnings:
+                                    manifest.warnings.append(note)
                     elif effective_layout == "face_crop" and batch_crop_plan is not None:
                         clip_crop_plan = slice_crop_plan_for_clip(batch_crop_plan, cand.start_sec, cand.end_sec)
                         if clip_crop_plan.fallback_mode == "blur_background":
