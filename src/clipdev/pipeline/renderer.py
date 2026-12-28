@@ -134,7 +134,10 @@ def render_clip(
         raise RenderError(f"Invalid clip duration: {duration_sec:.3f}s")
 
     src_w, src_h, has_source_audio = _probe_video_dims_and_audio(source_video)
-    chosen_layout, fallback_note = choose_layout_mode(layout_mode, face_box, webcam_box)
+    if layout_mode == "face_crop" and crop_plan is not None and crop_plan.keyframes:
+        chosen_layout, fallback_note = "face_crop", ""
+    else:
+        chosen_layout, fallback_note = choose_layout_mode(layout_mode, face_box, webcam_box)
     if fallback_note:
         warnings.append(fallback_note)
 
