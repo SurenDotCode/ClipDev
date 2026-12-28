@@ -232,3 +232,48 @@ def test_vision_config_change_invalidates_only_detection_and_downstream(tmp_path
     assert mf.checkpoints[Stage.TRANSCRIPTION.value].completed is True
     assert mf.checkpoints[Stage.CANDIDATE_DISCOVERY.value].completed is True
     assert mf.checkpoints[Stage.LLM_EVALUATION.value].completed is True
+
+
+def test_podcast_active_speaker_switching_and_non_podcast_isolation() -> None:
+    scenes = [Scene(scene_id=1, start_time=0.0, end_time=6.0)]
+    frame_tracks = []
+    # Host A (track 1, x~250) speaks from 0-2s; Host B (track 2, x~1030) speaks from 2.5-6s
+    for idx in range(13):
+        t = idx * 0.5
+        a_act = 0.08 if t <= 2.0 else 0.004
+        b_act = 0.004 if t <= 2.0 else 0.09
+        frame_tracks.append(
+            {
+                "timestamp": t,
+                "scene_id": 1,
+                "tracks": [
+                    {
+                        "track_id": 1,
+                        "bbox_xyxy": [190, 180, 310, 340],
+                        "confidence": 0.92,
+                        "is_confirmed": True,
+                        "mouth_activity": a_act,
+                    },
+                    {
+                        "track_id": 2,
+                        "bbox_xyxy": [970, 180, 1090, 340],
+                        "confidence": 0.92,
+                        "is_confirmed": True,
+                        "mouth_activity": b_act,
+                    },
+                ],
+            }
+        )
+
+    # Podcast mode: switches cleanly to Host B once dwell threshold is passed
+    pod_plan = plan_dynamic_crop(1280, 720, scenes, frame_tracks, speaker_switching=True)
+    assert pod_plan.fallback_mode == ""
+    start_kf = pod_plan.keyframes[0]
+    end_kf = pod_plan.keyframes[-1]
+    assert start_kf.track_id == 1 and start_kf.center_x < 400.0
+    assert end_kf.track_id == 2 and end_kf.center_x > 900.0
+
+    # Non-podcast mode: keeps exact original single-track behavior (never switches mid-scene)
+    other_plan = plan_dynamic_crop(1280, 720, scenes, frame_tracks, speaker_switching=False)
+    track_ids = {k.track_id for k in other_plan.keyframes}
+    assert len(track_ids) == 1
