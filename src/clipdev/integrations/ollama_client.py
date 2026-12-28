@@ -389,9 +389,54 @@ class OllamaClient:
         max_retries: int = 1,
         chunk_sec: float = 600.0,
     ) -> list[SelectedMoment]:
-        """Analyze the entire batch transcript in fast CPU-friendly 10-min chunks and return ALL strong moments."""
+        """Analyze the batch transcript and return ALL strong, attention-holding moments.
+
+        Uses a single full-context call for remote LLMs (e.g., Gemini Flash) and fast
+        CPU-friendly 10-min chunks for local Ollama.
+        """
         if not segments:
             return []
+
+        if self.cfg.llm_provider == "openai_compat":
+            body = format_transcript_for_llm(segments, max_chars=40000, group_sec=10.0)
+            if not body.strip():
+                return []
+            prompt = (
+                "You are an expert short-form video editor. Read the ENTIRE timestamped transcript below "
+                "from beginning to end and pick ALL standout, attention-holding moments across the FULL video "
+                "(strong hooks, stories, insights, jokes, hot takes, or big reactions — skip filler and dead air).\n"
+                "Return ONLY a JSON object:\n"
+                '{"moments": [{"start_sec": 120, "end_sec": 160, "title": "Concise 3-6 Word Title", "mood": "funny|hype|tense|chill"}]}\n'
+                f"Rules:\n"
+                f"- Duration: {int(min_dur_sec)}-{int(max_dur_sec)} seconds each.\n"
+                f"- Timestamps MUST fall inside [{int(window_start_sec)}, {int(window_end_sec)}] matching the [Ns] markers.\n"
+                "- Start each clip at a clean hook/sentence opening and end after the payoff/reaction.\n"
+                f"- Return up to {max_moments} non-overlapping moments in chronological order.\n\n"
+                f"Source: {source_title or 'Video'} ({profile_label})\n\n"
+                f"{body}\n"
+            )
+            last_err: Exception | None = None
+            for attempt in range(max_retries + 1):
+                try:
+                    raw = self.generate_json(prompt)
+                    return parse_viral_moments(
+                        raw,
+                        window_start_sec=window_start_sec,
+                        window_end_sec=window_end_sec,
+                        min_dur_sec=min_dur_sec,
+                        max_dur_sec=max_dur_sec,
+                        max_moments=max_moments,
+                    )
+                except (LLMValidationError, OllamaError) as exc:
+                    last_err = exc
+                    logger.warning(
+                        "Remote LLM selection failed (attempt %d/%d): %s",
+                        attempt + 1,
+                        max_retries + 1,
+                        exc,
+                    )
+                    prompt += f"\nPrevious error: {exc}. Reply ONLY with valid JSON."
+            raise OllamaError(f"Remote LLM moment selection failed: {last_err}")
 
         all_moments: list[SelectedMoment] = []
         per_chunk_max = max(2, min(5, max_moments))
