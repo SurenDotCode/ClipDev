@@ -44,7 +44,7 @@ class MusicConfig:
 
 @dataclass
 class VisionConfig:
-    analysis_fps: float = 2.0
+    analysis_fps: float = 1.0
     analysis_width: int = 640
     detection_confidence: float = 0.6
     maximum_faces: int = 4
@@ -67,9 +67,9 @@ class ClipDevConfig:
     ollama_model: str = "llama3.2:3b"
     ollama_timeout_sec: float = 120.0
     ollama_keep_alive: str = "15m"
-    openai_compat_base_url: str = ""
-    openai_compat_model: str = ""
-    openai_compat_api_key_env: str = "CLIPDEV_REMOTE_API_KEY"
+    openai_compat_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    openai_compat_model: str = "gemini-3.5-flash-lite"
+    openai_compat_api_key_env: str = "GEMINI_API_KEY"
     remote_privacy_accepted: bool = False
 
     max_keep_per_batch: int = 100
