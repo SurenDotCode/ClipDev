@@ -10,6 +10,7 @@
 [![Output](https://img.shields.io/badge/output-1080×1920%20MP4-ff6b35?style=for-the-badge)](#first-run--workflow)
 
 [One-Line Quickstart](#one-line-quickstart) •
+[Before &amp; After](#before--after) •
 [Quickstart](#quickstart) •
 [Requirements](#system-requirements) •
 [Storage](#storage-locations) •
@@ -58,6 +59,27 @@ What the installer does:
 
 > [!TIP]
 > Always review remote scripts before running them, or pin to a release tag once published.
+
+---
+
+## Before & After
+
+ClipDev automatically detects the streamer's webcam and stacks it cleanly above the gameplay in a **9:16 (`1080×1920`)** vertical clip with synced captions.
+
+<table>
+<tr>
+<th align="center" width="60%">Before (16:9 Source + Webcam Detection)</th>
+<th align="center" width="40%">After (9:16 Stacked Output)</th>
+</tr>
+<tr>
+<td align="center"><img src="assets/before_facecam_detection.jpg" alt="Before: 16:9 stream with detected webcam bounding box" width="100%"></td>
+<td align="center"><img src="assets/after_facecam_stack.jpg" alt="After: 9:16 facecam stack output with captions" width="100%"></td>
+</tr>
+<tr>
+<td align="center"><sub>Original landscape stream with YuNet webcam detection</sub></td>
+<td align="center"><sub>Rendered 1080×1920 vertical clip with captions</sub></td>
+</tr>
+</table>
 
 ---
 
