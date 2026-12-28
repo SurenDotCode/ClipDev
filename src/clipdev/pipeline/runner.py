@@ -454,6 +454,7 @@ class BatchRunner:
                 # (all YouTube URLs run face tracking strictly per-slice during rendering at analysis_fps).
                 chosen_prof_obj = get_profile(chosen_profile)
                 if not use_audio_first and chosen_prof_obj.layout_mode == "face_crop":
+                    is_podcast_profile = chosen_prof_obj.name == "podcast"
                     scenes, frame_tracks, tracking_stats = track_video_faces(
                         media_path=media_path,
                         scenes=scenes,
@@ -464,6 +465,7 @@ class BatchRunner:
                         max_faces=self.cfg.vision.maximum_faces,
                         tracker_max_age=self.cfg.vision.tracker_max_age,
                         paths=self.paths,
+                        measure_mouth_activity=is_podcast_profile,
                     )
                     if tracking_stats.get("available"):
                         batch_crop_plan = plan_dynamic_crop(
@@ -473,6 +475,7 @@ class BatchRunner:
                             frame_tracks=frame_tracks,
                             smoothing_strength=self.cfg.vision.smoothing_strength,
                             min_confidence=max(0.4, self.cfg.vision.detection_confidence - 0.05),
+                            speaker_switching=is_podcast_profile,
                         )
 
                 det_payload = detection.to_dict()
@@ -819,6 +822,7 @@ class BatchRunner:
                                 manifest.warnings.append(note)
                         if profile.layout_mode == "face_crop":
                             effective_layout = "face_crop"
+                            is_podcast_profile = profile.name == "podcast"
                             slice_dur = max(0.5, slice_end - slice_start)
                             slice_scenes = detect_scenes_list(
                                 clip_source_video,
@@ -836,6 +840,7 @@ class BatchRunner:
                                 max_faces=self.cfg.vision.maximum_faces,
                                 tracker_max_age=self.cfg.vision.tracker_max_age,
                                 paths=self.paths,
+                                measure_mouth_activity=is_podcast_profile,
                             )
                             if slice_stats.get("available"):
                                 clip_crop_plan = plan_dynamic_crop(
@@ -845,6 +850,7 @@ class BatchRunner:
                                     frame_tracks=frame_tracks,
                                     smoothing_strength=self.cfg.vision.smoothing_strength,
                                     min_confidence=max(0.4, self.cfg.vision.detection_confidence - 0.05),
+                                    speaker_switching=is_podcast_profile,
                                 )
                                 clip_crop_plan = slice_crop_plan_for_clip(clip_crop_plan, cand.start_sec, cand.end_sec)
                                 if clip_crop_plan.fallback_mode == "blur_background":
