@@ -60,6 +60,24 @@ What the installer does:
 > [!TIP]
 > Always review remote scripts before running them, or pin to a release tag once published.
 
+### Optional: Fast Cloud Clip Picking (Gemini Flash)
+
+To use **Gemini Flash (`gemini-3.5-flash-lite`)** instead of local Ollama for faster, higher-quality moment selection across full 20-minute batches, get an API key from [Google AI Studio](https://aistudio.google.com/apikey) and save it once:
+
+**Windows (PowerShell / CMD):**
+
+```powershell
+setx GEMINI_API_KEY "YOUR_API_KEY_HERE"
+```
+
+*(Open a new terminal after running `setx`, then switch **LLM Provider** in ClipDev **Settings** to `openai_compat`.)*
+
+**macOS & Linux:**
+
+```bash
+export GEMINI_API_KEY="YOUR_API_KEY_HERE"
+```
+
 ---
 
 ## Before & After
